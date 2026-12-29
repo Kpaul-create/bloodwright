@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -38,6 +38,171 @@ test('runner synchronous matchers and negation', () => {
   expect('abc').toBeTruthy();
   expect(1).not.toBe(2);
   assert.throws(() => expect(1).not.not.toBe(2), /toBe/);
+});
+
+test('runner resolves extensionless spec imports and runs nested steps', async (t) => {
+  const { path, root } = await spec(t, `
+    import assert from 'node:assert/strict';
+    import { test } from '@playwright/test';
+    import { value as ts } from './one';
+    import { value as mts } from './two';
+    import { value as js } from './three';
+    import { value as mjs } from './four';
+    import { value as tsIndex } from './five';
+    import { value as jsIndex } from './six';
+    test('steps', async () => {
+      assert.deepEqual([ts, mts, js, mjs, tsIndex, jsIndex], [1, 2, 3, 4, 5, 6]);
+      assert.equal(await test.step('outer', () => test.step('inner', () => 42)), 42);
+      assert.equal(await test.step('no result', () => {}), undefined);
+      await assert.rejects(test.step('failure', () => { throw new Error('step failed'); }), /step failed/);
+    });
+  `);
+  await Promise.all(['five', 'six'].map(dir => mkdir(join(root, dir))));
+  await Promise.all(['one.ts', 'two.mts', 'three.js', 'four.mjs', 'five/index.ts', 'six/index.js'].map((name, i) =>
+    writeFile(join(root, name), 'export const value = ' + (i + 1))));
+  assert.match((await run(path)).stdout, /1 passed, 0 failed, 0 skipped/);
+  const missing = join(root, 'missing.spec.ts');
+  await writeFile(missing, "import './does-not-exist';");
+  await assert.rejects(run(missing), /Cannot find module .*does-not-exist/);
+});
+
+test('runner keeps array fixture values distinct from fixture option tuples', async (t) => {
+  const { path } = await spec(t, `
+    import assert from 'node:assert/strict';
+    import { test as base } from '@playwright/test';
+    const test = base.extend({
+      statuses: ['active', 'completed'],
+      empty: [],
+      records: ['first', { label: 'second' }],
+      nested: ['first', ['second']],
+      nullable: ['first', null],
+      option: [['active', 'completed'], { option: true }],
+      setupTuple: [async ({ statuses }, use) => { await use(statuses.join('/')); }, {}],
+    });
+    test('fixture values', ({ statuses, empty, records, nested, nullable, option, setupTuple }) => {
+      assert.deepEqual(statuses, ['active', 'completed']);
+      assert.deepEqual(empty, []);
+      assert.deepEqual(records, ['first', { label: 'second' }]);
+      assert.deepEqual(nested, ['first', ['second']]);
+      assert.deepEqual(nullable, ['first', null]);
+      assert.deepEqual(option, statuses);
+      assert.equal(setupTuple, 'active/completed');
+    });
+  `);
+  assert.match((await run(path)).stdout, /1 passed, 0 failed, 0 skipped/);
+});
+
+test('runner overrides built-in fixtures and accepts option values', live, async (t) => {
+  const { path } = await spec(t, `
+    import assert from 'node:assert/strict';
+    import { test as base } from '@playwright/test';
+    const calls = [];
+    const parent = base.extend({
+      metadata: { enabled: true },
+      browser: async ({ browser }, use) => {
+        calls.push('browser');
+        await use(browser);
+      },
+      context: async ({ context, browser }, use) => {
+        assert.equal(context.browser(), browser);
+        calls.push('context');
+        await use(context);
+      },
+      page: async ({ page, context }, use) => {
+        assert.equal(page.context(), context);
+        calls.push('page');
+        await page.setContent('<h1>fixture</h1>');
+        await use(page);
+      },
+    });
+    const test = parent.extend({
+      page: async ({ page }, use) => {
+        calls.push('child page');
+        await use(page);
+      },
+    });
+    test('nested override', async ({ page, metadata }) => {
+      assert.deepEqual(calls, ['browser', 'context', 'page', 'child page']);
+      assert.equal(await page.locator('h1').textContent(), 'fixture');
+      assert.equal(metadata.enabled, true);
+    });
+  `);
+  assert.match((await run(path, '--executable-path', executablePath)).stdout, /1 passed, 0 failed, 0 skipped/);
+});
+
+test('runner TodoMVC locator actions, accessible names and assertions', live, async (t) => {
+  const { path } = await spec(t, `
+    import assert from 'node:assert/strict';
+    import { test, expect } from '@playwright/test';
+    test('native locators', async ({ page }) => {
+      await page.setContent('<span id="ref">Reference</span><label for="first">Label</label>'
+        + '<input id="first" aria-labelledby="ref" aria-label="ARIA" placeholder="Place" title="Title">'
+        + '<label>Associated<input id="second" aria-label="ARIA" placeholder="Place"></label>'
+        + '<label>Label<input id="third" placeholder="Place" title="Title"></label>'
+        + '<textarea id="fourth" placeholder="Place" title="  "></textarea>'
+        + '<input id="fifth" title="Title"><button>Click me</button>'
+        + '<input id="sixth" placeholder="Input hint" title="Input title">'
+        + '<textarea id="seventh" placeholder="Textarea hint" title="Textarea title"></textarea>'
+        + '<ul><li class="ready">Task 1</li><li class="pending">Task 2</li></ul>');
+      for (const [name, id] of [['Reference', 'first'], ['ARIA', 'second'], ['Label', 'third'], ['Place', 'fourth'], ['Title', 'fifth']]) {
+        await expect(page.getByRole('textbox', { name, exact: true })).toHaveAttribute('id', id);
+      }
+      for (const [title, hint, id] of [['Input title', 'Input hint', 'sixth'], ['Textarea title', 'Textarea hint', 'seventh']]) {
+        await expect(page.getByRole('textbox', { name: title, exact: true })).toHaveAttribute('id', id);
+        await expect(page.getByRole('textbox', { name: hint, exact: true })).toHaveCount(0);
+      }
+      const field = page.getByRole('textbox', { name: 'Place' });
+      await expect(field).toBeEmpty();
+      await field.fill(' ');
+      await expect(field).not.toBeEmpty();
+      await page.evaluate(() => setTimeout(() => { document.querySelector('textarea').value = ''; }, 40));
+      await expect(field).toBeEmpty();
+      const button = page.getByRole('button');
+      await button.evaluate(el => {
+        el.addEventListener('dblclick', e => { el.dataset.clicks = e.detail; });
+        el.addEventListener('custom', e => { el.dataset.detail = e.detail.value; });
+      });
+      await button.dblclick();
+      await expect(button).toHaveAttribute('data-clicks', '2');
+      await button.dispatchEvent('custom', { detail: { value: 'event' } });
+      await expect(button).toHaveAttribute('data-detail', 'event');
+      await assert.rejects(page.locator('aside').dispatchEvent('custom', {}, { timeout: 40 }), /element not found/);
+      const items = page.locator('li');
+      await expect(items).toHaveClass(['ready', /pending/]);
+      await expect(items).not.toHaveClass(['pending', 'ready']);
+      await expect(items.first()).toHaveClass('ready');
+      await expect(page.locator('aside')).toHaveClass([]);
+      await assert.rejects(expect(items).toHaveClass('ready'), /Strict locator/);
+      await page.evaluate(() => setTimeout(() => { document.querySelector('li').className = 'done'; }, 40));
+      await expect(items).toHaveClass([/^done$/, 'pending']);
+      const list = page.locator('ul');
+      await expect(list).toMatchAriaSnapshot('- list:\\n  - listitem: /Task [0-9]/\\n  - listitem: "Task 2"');
+      await expect(list).not.toMatchAriaSnapshot('- listitem: "Missing"');
+      await expect(list).toMatchAriaSnapshot('- list:\\n  - /children: equal\\n  - listitem: "Task 1"\\n  - listitem: "Task 2"');
+      await page.evaluate(() => setTimeout(() => { document.querySelector('li').textContent = 'Changed'; }, 40));
+      await expect(list).toMatchAriaSnapshot('- listitem: "Changed"');
+      await assert.rejects(expect(list).toMatchAriaSnapshot('- listitem: "Missing"', { timeout: 40 }), /toMatchAriaSnapshot/);
+      assert.throws(() => expect(list).toMatchAriaSnapshot('invalid: template'), /Invalid ARIA snapshot/);
+    });
+  `);
+  assert.match((await run(path, '--executable-path', executablePath)).stdout, /1 passed, 0 failed, 0 skipped/);
+});
+
+test('runner ARIA snapshots use raw link destinations', live, async (t) => {
+  const { path } = await spec(t, `
+    import { test, expect } from '@playwright/test';
+    test('link destinations', async ({ page }) => {
+      await page.setContent('<base href="https://example.invalid/"><nav>'
+        + '<a href="./guide">Guide</a><a href="">Home</a><span role="link">No URL</span></nav>');
+      const guide = page.getByRole('link', { name: 'Guide' });
+      await expect(guide).toMatchAriaSnapshot('- link "Guide":\\n  - /url: "./guide"');
+      await expect(page.locator('nav')).toMatchAriaSnapshot('- navigation:\\n'
+        + '  - link "Guide":\\n    - /url: "./guide"\\n  - link "Home":\\n    - /url: ""');
+      await expect(guide).not.toMatchAriaSnapshot('- link "Guide":\\n  - /url: "https://example.invalid/guide"');
+      await expect(page.getByRole('link', { name: 'No URL' })).not.toMatchAriaSnapshot('- link "No URL":\\n  - /url: ""');
+    });
+  `);
+  assert.match((await run(path, '--executable-path', executablePath)).stdout, /1 passed, 0 failed, 0 skipped/);
 });
 
 test('runner click waits for the button to settle and rechecks the hit after moving the mouse', live, async (t) => {
