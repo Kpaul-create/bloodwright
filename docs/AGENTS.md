@@ -10,6 +10,20 @@ npx skills add raihankhan-rk/bloodwright --skill bloodwright
 
 The skill drives the `bloodwright` command line and explains how to install it.
 
+## Action outcomes
+
+Open, click, fill, type, press, hover, select, back, forward, reload and wait return an `outcome` with `status`, `retrySafe` and `evidence`. Read it in CLI `--json` output, in the JSON text from either MCP server, or on the Node `SessionManager` result (on errors, read `ActionError.outcome`). MCP action errors also set `isError`; CLI action errors exit nonzero.
+
+| Status | Retry safe? | Meaning |
+| --- | --- | --- |
+| `succeeded` | No | The browser completed the action. This does not prove that the site accepted a submission or completed a payment. |
+| `failed` | Yes | The action was stopped before its side-effecting command took effect, such as an unknown ref or a navigation that could not connect. Fix the cause before retrying. |
+| `uncertain` | No | The command may have taken effect, but confirmation was lost. A navigation that returns HTTP 204 or starts a download can reach the server without loading a page. Check the page, receipt or server-side record before acting again. Treat a missing response the same way. |
+
+Evidence identifies the `action`, the `target` when supplied, and whether the action reached dispatch. A wait or a direct CDP history action with no destination can succeed without dispatching a side effect. Successful actions include the recorded page URL when known, and `urlBefore` and `navigated` when both URLs are available. Errors include a `reason`. A fused snapshot can fail separately: a `snapshotError` does not mean the action failed.
+
+Batches include an outcome per attempted step and one for the batch. If any step dispatched a side effect, the batch is not safe to replay after a later step fails, even if that step alone is safe to retry.
+
 ## MCP server
 
 The server runs over stdio and needs Node.js 22.4+ and a CDP-compatible browser, but not Playwright. Use snapshot refs, CSS selectors, or `text=` selectors. Use `bloodwright-core` `0.1.0` or later. Add it to your MCP client:
