@@ -11,8 +11,10 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { connectDirect } from 'bloodwright-core';
 import { ensureDaemon, getDaemonStatus, sendDaemonRequest, startDaemonServer, stopDaemon } from 'bloodwright-core/daemon';
 import { batchRequestTimeout } from '../cli-timeout.js';
+import { launchBrowser } from '../launcher.js';
 
 const exec = promisify(execFile);
 const cliPath = fileURLToPath(new URL('../cli.js', import.meta.url));
@@ -498,5 +500,37 @@ test('keeps CLI sessions alive across subprocesses and stops the daemon', {
       server.close();
       await rm(daemonDir, { recursive: true, force: true });
     }
+  }
+});
+
+test('CLI attaches over WebSocket CDP without closing the external browser', live, async (t) => {
+  const external = await launchBrowser({ executablePath, timeout: 10_000 });
+  t.after(() => external.close());
+  const daemonDir = await mkdtemp(join(tmpdir(), 'bw-cli-remote-'));
+  t.after(async () => {
+    try {
+      await stopDaemon({ daemonDir });
+    } finally {
+      await rm(daemonDir, { recursive: true, force: true });
+    }
+  });
+  const cli = async (...args) => (await exec(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, BLOODWRIGHT_DAEMON_DIR: daemonDir, BLOODWRIGHT_DRIVER: 'direct',
+      BLOODWRIGHT_BROWSER_PATH: join(daemonDir, 'no-local-browser') },
+    timeout: 15_000,
+  })).stdout.trim();
+
+  const url = 'data:text/html,<title>Remote CLI</title><h1>External browser</h1>';
+  assert.equal(JSON.parse(await cli('open', url, '--cdp-url', external.endpoint, '--json')).title, 'Remote CLI');
+  assert.match(await cli('snapshot'), /heading "External browser"/);
+  assert.equal(await cli('eval', 'document.querySelector("h1").textContent'), 'External browser');
+  assert.equal(JSON.parse(await cli('close', '--json')).closed, true);
+  assert.equal(JSON.parse(await cli('status', '--json')).open, false);
+
+  const browser = await connectDirect(external.endpoint, { timeout: 5_000 });
+  try {
+    assert.ok((await browser.send('Browser.getVersion')).product);
+  } finally {
+    await browser.close();
   }
 });
