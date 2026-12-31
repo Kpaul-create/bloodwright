@@ -204,6 +204,10 @@ for (const playwright of [true, false]) {
     await run('tab', 'new', url + '/second');
     assert.match(await run('console'), /second page/);
     await run('tab', 'switch', '0');
+    await run('resize', '390', '844');
+    await run('color-scheme', 'dark');
+    assert.equal(await run('eval', 'innerWidth + "," + matchMedia("(prefers-color-scheme: dark)").matches'), '390,true\n');
+    await assert.rejects(run('resize', 'wide', '844'), /width must be an integer/);
     const trace = join(directory, 'trace.json');
     await run('trace', 'stop', trace);
     assert.ok(JSON.parse(await readFile(trace, 'utf8')).traceEvents);

@@ -59,7 +59,8 @@ test('negotiates MCP, lists tools, and handles notifications and JSON-RPC errors
   const { result } = await rpc.request('tools/list');
   assert.deepEqual(result.tools.map(tool => tool.name), [
     'browser_open', 'browser_snapshot', 'browser_click', 'browser_fill', 'browser_type', 'browser_press',
-    'browser_hover', 'browser_select', 'browser_text', 'browser_eval', 'browser_screenshot', 'browser_tabs',
+    'browser_hover', 'browser_select', 'browser_text', 'browser_eval', 'browser_screenshot', 'browser_resize',
+    'browser_emulate_media', 'browser_tabs',
     'browser_new_tab', 'browser_switch_tab', 'browser_close_tab', 'browser_back', 'browser_forward',
     'browser_reload', 'browser_wait', 'browser_close', 'browser_run_trace_start', 'browser_run_trace_stop',
     'browser_batch',
@@ -182,6 +183,9 @@ test('validates snapshot options and nested batch steps before dispatch', { time
     ['snapshot', { viewportOnly: 'true' }, /viewportOnly/],
     ['click', { target: 'button', snapshot: 'partial' }, /snapshot/],
     ['open', { url: 'about:blank', blockMedia: 1 }, /blockMedia/],
+    ['resize', { width: 0, height: 844 }, /width/],
+    ['resize', { width: 390 }, /height/],
+    ['emulate_media', { colorScheme: 'sepia' }, /colorScheme/],
     ['batch', { steps: Array.from({ length: 65 }, () => ({ action: 'wait', target: 0 })) }, /steps/],
     ['batch', { steps: [{ action: 'eval', expression: '1' }] }, /steps/],
     ['batch', { steps: [{ action: 'open', url: 'about:blank', session: 'other' }] }, /steps/],
@@ -462,6 +466,15 @@ test('runs real Chrome MCP tools over CLI stdio and exits cleanly', {
       steps: [{ action: 'fill', target: 'input', value: 'Batch' }], snapshot: 'diff',
     });
     assert.match(JSON.parse(fused.content[0].text).snapshot.text, /\+ .*value="Batch"/);
+
+    for (const colorScheme of ['light', 'dark']) {
+      await rpc.call('browser_resize', { width: 390, height: 844 });
+      await rpc.call('browser_emulate_media', { colorScheme });
+      const emulated = await rpc.call('browser_eval', {
+        expression: `innerWidth + "," + matchMedia("(prefers-color-scheme: ${colorScheme})").matches`,
+      });
+      assert.equal(JSON.parse(emulated.content[0].text).value, '390,true');
+    }
 
     const screenshot = await rpc.call('browser_screenshot');
     assert.equal(screenshot.content[0].type, 'image');

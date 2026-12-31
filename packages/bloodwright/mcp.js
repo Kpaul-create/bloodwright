@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import manifest from './package.json' with { type: 'json' };
-import { actionError, isAction, SessionManager } from './session.js';
+import { actionError, colorSchemes, isAction, maxViewportSide, SessionManager } from './session.js';
 
 const protocolVersions = ['2024-11-05', '2025-03-26', '2025-11-25'];
 const maxLineBytes = 1_048_576;
@@ -16,6 +16,7 @@ const index = { type: 'integer', minimum: 0, description: 'Zero-based tab index.
 const timeout = { type: 'integer', minimum: 0, maximum: 2_147_483_647, description: 'Milliseconds; 0 disables the timeout.' };
 const selector = { ...string, maxLength: 8_192, description: 'A snapshot ref such as @e1, a CSS selector, or text=...' };
 const positiveInteger = { type: 'integer', minimum: 1 };
+const viewportSide = { ...positiveInteger, maximum: maxViewportSide };
 const snapshotOptions = {
   interactive: { ...boolean, description: 'Show only interactive elements.' },
   maxNodes: { ...positiveInteger, description: 'Maximum snapshot nodes to display.' },
@@ -36,7 +37,7 @@ function tool(name, method, description, properties = {}, required = []) {
         type: 'object',
         properties: {
           ...properties, ...(actions.includes(method) && fusedOptions),
-          session: { ...string, maxLength: 256, description: 'Named browser session.' },
+          session: { ...string, maxLength: 256 },
         },
         ...(required.length ? { required } : {}),
         additionalProperties: false,
@@ -69,6 +70,12 @@ const tools = [
   tool('text', 'text', 'Read visible text from an element or the page.', { target: selector }),
   tool('eval', 'eval', 'Evaluate a JavaScript expression in the active page.', { expression: string }, ['expression']),
   tool('screenshot', 'screenshot', 'Capture the active page as a PNG or save it to a path.', { path, fullPage: boolean }),
+  tool('resize', 'resize', 'Set the viewport size in CSS pixels for every tab in the session.', {
+    width: viewportSide, height: viewportSide,
+  }, ['width', 'height']),
+  tool('emulate_media', 'emulateMedia', 'Emulate a light or dark color scheme for every tab in the session.', {
+    colorScheme: { type: 'string', enum: colorSchemes },
+  }, ['colorScheme']),
   tool('tabs', 'tabs', 'List tabs in a browser session.'),
   tool('new_tab', 'newTab', 'Open and activate a new tab.', { url }),
   tool('switch_tab', 'switchTab', 'Activate a tab by its zero-based index.', { index }, ['index']),

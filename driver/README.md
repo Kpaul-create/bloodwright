@@ -80,7 +80,8 @@ It differs from `cli.js` as follows:
 
 - one session (`default`) and one tab; a popup or new tab is not followed
 - targets are snapshot refs or CSS selectors, not `text=`
-- no `press`, `hover`, `select`, tabs, history, `wait` or screenshots
+- no `press`, `hover`, `select`, tabs, history, `wait`, screenshots,
+  viewport size or color scheme
 - `engine` is `auto` or `chromium`; no `executablePath`, `cdpUrl`, `headless` or
   snapshot size options, and snapshots are not truncated
 - script errors carry different stack positions

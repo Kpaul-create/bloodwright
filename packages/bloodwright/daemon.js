@@ -17,7 +17,7 @@ const exec = promisify(execFile);
 const daemonFile = fileURLToPath(import.meta.url);
 const sessionMethods = new Set([
   'open', 'snapshot', 'click', 'fill', 'type', 'press', 'hover', 'select', 'text', 'eval',
-  'screenshot', 'back', 'forward', 'reload', 'tabs', 'newTab', 'switchTab', 'closeTab', 'wait',
+  'screenshot', 'resize', 'emulateMedia', 'back', 'forward', 'reload', 'tabs', 'newTab', 'switchTab', 'closeTab', 'wait',
   'listSessions', 'status', 'close', 'console', 'network', 'cookies', 'perf', 'a11y', 'memory',
   'heapSnapshot', 'traceStart', 'traceStop', 'runTraceStart', 'runTraceStop',
 ]);

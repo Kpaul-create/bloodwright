@@ -150,6 +150,7 @@ export class DirectPage extends EventEmitter {
   #session;
   #sessionIdValue;
   #childSessions = new Map();
+  #colorScheme;
   #frame = { url: () => this.url() };
   #frameId;
   #url = 'about:blank';
@@ -196,7 +197,10 @@ export class DirectPage extends EventEmitter {
       if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'iframe') {
         const { sessionId: childId, targetInfo: { targetId, url } } = params;
         this.#sawSubframe = true;
-        const ready = this.#autoAttach(childId).catch(() => {});
+        const ready = Promise.allSettled([
+          this.#autoAttach(childId),
+          ...(this.#colorScheme === undefined ? [] : [this.#setColorScheme(childId, this.#colorScheme)]),
+        ]);
         this.#childSessions.set(childId, {
           sessionId: childId, targetId, frameId: targetId, url, parentSessionId, ready,
         });
@@ -448,6 +452,26 @@ export class DirectPage extends EventEmitter {
 
   goBack({ timeout, onDispatch } = {}) { return this.#history(-1, timeout, onDispatch); }
   goForward({ timeout, onDispatch } = {}) { return this.#history(1, timeout, onDispatch); }
+
+  setViewportSize({ width, height }) {
+    return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  }
+
+  #setColorScheme(sessionId, colorScheme) {
+    return this.client.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: colorScheme }],
+    }, sessionId);
+  }
+
+  async emulateMedia({ colorScheme }) {
+    await this.#setColorScheme(await this.attach(), colorScheme);
+    this.#colorScheme = colorScheme;
+    const frames = await this.oopifSessions();
+    const results = await Promise.allSettled(frames.map(({ sessionId }) => this.#setColorScheme(sessionId, colorScheme)));
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected' && this.#childSessions.has(frames[index].sessionId)) throw result.reason;
+    }
+  }
 
   async screenshot({ path, fullPage }) {
     const params = { format: 'png' };

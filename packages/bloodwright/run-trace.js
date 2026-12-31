@@ -8,7 +8,7 @@ const secretKeys = new Set(('token access_token id_token refresh_token api_key a
 const privateInputs = { fill: 'value', type: 'text', eval: 'expression' };
 const schemaEnums = {
   action: new Set(('open snapshot click fill type press hover select back forward reload wait batch text eval screenshot '
-    + 'tabs newTab switchTab closeTab close').split(' ')),
+    + 'resize emulateMedia tabs newTab switchTab closeTab close').split(' ')),
   status: new Set(['succeeded', 'failed', 'uncertain']),
 };
 
