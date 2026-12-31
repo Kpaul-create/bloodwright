@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -106,6 +106,9 @@ test('native MCP server answers like mcp.js', { skip }, async t => {
   await same('browser_select', { target: 'select', value: 'Pro' });
   await same('browser_select', { target: 'select', value: 'missing' });
   await same('browser_wait', { target: 0 });
+  const waited = await server.call('browser_wait', { target: 0 });
+  assert.deepEqual(waited.content, [{ type: 'text', text: 'OK' }]);
+  assert.equal(waited.structuredContent.outcome.status, 'succeeded');
   await same('browser_click', { target: ref('Save'), snapshot: 'diff' });
   await same('browser_snapshot', { diff: true });
   await same('browser_text', { target: '#out' });
@@ -200,7 +203,7 @@ test('native MCP server speaks JSON-RPC and exits with its input', { skip }, asy
 
 test('native MCP traces batched typing and stops the trace on close', { skip, timeout: 30_000 }, async t => {
   const url = await serve(t);
-  const root = await mkdtemp(join(tmpdir(), 'bloodwright-native-trace-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'bloodwright-native-trace-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const server = connect(t, resolve(native), ['mcp', '--native'], { BLOODWRIGHT_MCP_OUTPUT_DIR: root });
   const call = async (action, args) => {
