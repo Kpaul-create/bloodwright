@@ -215,6 +215,12 @@ for (const driver of ['direct', 'playwright']) {
       .end(`<!doctype html><meta name="viewport" content="width=device-width"><body><a href="/" target="_blank">Popup</a><script>
         const emulated = () => [innerWidth, innerHeight, matchMedia("(prefers-color-scheme: dark)").matches].join();
         document.title = emulated();
+        addEventListener('resize', () => { document.title = emulated(); });
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { document.title = emulated(); });
+        const measurements = new BroadcastChannel('measurements');
+        measurements.onmessage = ({ data }) => {
+          if (data === 'measure') measurements.postMessage(emulated());
+        };
       </script>`));
     const manager = new SessionManager({ driver });
     t.after(() => manager.closeAll());
@@ -227,6 +233,11 @@ for (const driver of ['direct', 'playwright']) {
       assert.equal((await manager.resize({ width, height })).tabIndex, 1);
       await manager.emulateMedia({ colorScheme });
       assert.equal(await emulated(), expected);
+      assert.equal((await manager.eval({ expression: `new Promise(resolve => {
+        const timeout = setTimeout(() => resolve(null), 3000);
+        measurements.onmessage = ({ data }) => { clearTimeout(timeout); resolve(data); };
+        measurements.postMessage('measure');
+      })` })).value, expected);
       const png = Buffer.from((await manager.screenshot()).base64, 'base64');
       assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height]);
 
@@ -238,6 +249,12 @@ for (const driver of ['direct', 'playwright']) {
       await manager.click({ target: 'a' });
       while ((await manager.tabs()).tabs.length < 3) await delay(20);
       await manager.switchTab({ index: 2 });
+      let title;
+      for (let attempt = 0; attempt < 100 && title !== expected; attempt++) {
+        title = (await manager.tabs()).tabs[2].title;
+        if (title !== expected) await delay(20);
+      }
+      assert.equal(title, expected);
       await manager.wait({ target: 'a' });
       assert.equal(await emulated(), expected);
 
@@ -245,6 +262,41 @@ for (const driver of ['direct', 'playwright']) {
       assert.equal((await manager.open({ url, engine, executablePath })).title, expected);
       assert.equal((await manager.tabs()).tabs.length, 1);
     }
+  });
+
+  test(`${driver} driver updates the color scheme in a loaded cross-site iframe`, live, async (t) => {
+    const child = await serve(t, (_, response) => response.writeHead(200, { 'Content-Type': 'text/html' })
+      .end(`<!doctype html><script>
+        addEventListener('message', ({ source, origin }) => {
+          source.postMessage(matchMedia('(prefers-color-scheme: dark)').matches, origin);
+        });
+      </script>`));
+    const crossSite = child.replace('127.0.0.1', 'localhost');
+    const url = await serve(t, (_, response) => response.writeHead(200, { 'Content-Type': 'text/html' })
+      .end(`<!doctype html><iframe src="${crossSite}"></iframe>`));
+    const manager = new SessionManager({ driver });
+    t.after(() => manager.closeAll());
+    await manager.open({ url, engine: 'chromium', executablePath });
+
+    const prefersDark = async () => (await manager.eval({ expression: `new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(null), 3000);
+      addEventListener('message', ({ data }) => { clearTimeout(timeout); resolve(data); }, { once: true });
+      frames[0].postMessage('measure', ${JSON.stringify(crossSite)});
+    })` })).value;
+    await manager.emulateMedia({ colorScheme: 'light' });
+    assert.equal(await prefersDark(), false);
+    await manager.emulateMedia({ colorScheme: 'dark' });
+    assert.equal(await prefersDark(), true);
+
+    await manager.eval({ expression: `new Promise(resolve => {
+      const previous = document.querySelector('iframe');
+      const next = previous.cloneNode();
+      next.onload = () => resolve();
+      previous.replaceWith(next);
+    })` });
+    assert.equal(await prefersDark(), true);
+    await manager.emulateMedia({ colorScheme: 'light' });
+    assert.equal(await prefersDark(), false);
   });
 }
 

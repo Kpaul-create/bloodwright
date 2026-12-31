@@ -286,6 +286,14 @@ class BrowserSession {
     }
   }
 
+  async configureEmulationInOtherTabs(activePage) {
+    const pages = this.context.pages().filter(page => page !== activePage && !page.isClosed());
+    const results = await Promise.allSettled(pages.map(page => this.configureEmulation(page)));
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected' && !pages[index].isClosed()) throw result.reason;
+    }
+  }
+
   state(page) {
     if (!this.snapshots.has(page)) {
       const state = { cdp: undefined, devtools: undefined, lastSnapshot: undefined, refs: new Map() };
@@ -927,6 +935,7 @@ export class SessionManager {
       const viewport = { width, height };
       await page.setViewportSize(viewport);
       current.viewport = current.state(page).viewport = viewport;
+      await current.configureEmulationInOtherTabs(page);
       return { session, ...await current.info(page) };
     }, signal);
   }
@@ -936,6 +945,7 @@ export class SessionManager {
       if (!colorSchemes.includes(colorScheme)) throw new Error('colorScheme must be ' + colorSchemes.join(' or '));
       await page.emulateMedia({ colorScheme });
       current.colorScheme = current.state(page).colorScheme = colorScheme;
+      await current.configureEmulationInOtherTabs(page);
       return { session, ...await current.info(page) };
     }, signal);
   }
@@ -978,6 +988,7 @@ export class SessionManager {
       await page.bringToFront();
       current.activate(page);
       await current.configureMedia(page);
+      await current.configureEmulation(page);
       return { session, ...await current.info(page) };
     }, signal);
   }
