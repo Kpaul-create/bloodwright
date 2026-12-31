@@ -69,6 +69,8 @@ function limit(name, value, minimum = 1, maximum = Number.MAX_SAFE_INTEGER) {
 }
 
 const drivers = ['direct', 'playwright'];
+export const colorSchemes = ['light', 'dark'];
+export const maxViewportSide = 10_000_000;
 
 async function disposeBrowser({ browser, remove }) {
   await browser.close();
@@ -210,6 +212,8 @@ class BrowserSession {
   activePage;
   capturing = false;
   blockMedia = false;
+  viewport;
+  colorScheme;
   maxTabs;
   #tabSequence = 0;
   #tabUse = new WeakMap();
@@ -266,6 +270,19 @@ class BrowserSession {
     } catch (error) {
       cdp.off(event, listener);
       throw error;
+    }
+  }
+
+  async configureEmulation(page) {
+    const { viewport, colorScheme } = this;
+    const state = this.state(page);
+    if (state.viewport !== viewport) {
+      await page.setViewportSize(viewport);
+      state.viewport = viewport;
+    }
+    if (state.colorScheme !== colorScheme) {
+      await page.emulateMedia({ colorScheme });
+      state.colorScheme = colorScheme;
     }
   }
 
@@ -389,10 +406,11 @@ export class SessionManager {
     return session;
   }
 
-  #onPage(name, operation) {
+  async #onPage(name, operation) {
     const session = this.#get(name);
     const page = session.page();
     if (!page) throw new Error('No open tab in session: ' + name);
+    await session.configureEmulation(page);
     return operation(session, page);
   }
 
@@ -578,6 +596,8 @@ export class SessionManager {
       if (queue.closed) throw new Error('Session closed: ' + session);
       const current = new BrowserSession(context, options, close);
       current.maxTabs = this.#maxTabs;
+      current.viewport = previous?.viewport;
+      current.colorScheme = previous?.colorScheme;
       this.#sessions.set(session, current);
       browser.once('disconnected', () => {
         clearTimeout(current.idle);
@@ -623,6 +643,7 @@ export class SessionManager {
     current.blockMedia = blockMedia ?? current.blockMedia;
     await current.trimTabs();
     await current.configureMedia(page);
+    await current.configureEmulation(page);
     if (capture) {
       current.capturing = true;
       await current.devtools(page);
@@ -900,6 +921,25 @@ export class SessionManager {
     }, signal);
   }
 
+  resize({ session = 'default', width, height, signal }) {
+    return this.#withTracedPage(session, 'resize', { width, height }, async (current, page) => {
+      for (const [name, value] of Object.entries({ width, height })) limit(name, value ?? NaN, 1, maxViewportSide);
+      const viewport = { width, height };
+      await page.setViewportSize(viewport);
+      current.viewport = current.state(page).viewport = viewport;
+      return { session, ...await current.info(page) };
+    }, signal);
+  }
+
+  emulateMedia({ session = 'default', colorScheme, signal } = {}) {
+    return this.#withTracedPage(session, 'emulateMedia', { colorScheme }, async (current, page) => {
+      if (!colorSchemes.includes(colorScheme)) throw new Error('colorScheme must be ' + colorSchemes.join(' or '));
+      await page.emulateMedia({ colorScheme });
+      current.colorScheme = current.state(page).colorScheme = colorScheme;
+      return { session, ...await current.info(page) };
+    }, signal);
+  }
+
   tabs({ session = 'default', signal } = {}) {
     return this.#runTraced(session, 'tabs', {}, async () => {
       const current = this.#get(session);
@@ -917,6 +957,7 @@ export class SessionManager {
       const page = await current.context.newPage();
       try {
         await current.configureMedia(page);
+        await current.configureEmulation(page);
         if (current.capturing) await current.devtools(page);
         if (url !== undefined) await page.goto(url, { timeout });
       } catch (error) {

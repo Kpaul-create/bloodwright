@@ -48,6 +48,8 @@ export async function checkSession(daemonDir: string, url: string): Promise<Sess
   const { snapshot: opened } = await manager.open({
     url, engine: 'chromium', profile: 'browser-profile', snapshot: 'full', maxNodes: 20, blockMedia: true, maxTabs: 2,
   });
+  await manager.resize({ width: 390, height: 844 });
+  await manager.emulateMedia({ colorScheme: 'dark' });
   const snapshot = await manager.snapshot({ diff: true, selector: 'main', viewportOnly: true, maxChars: 256 });
   const { outcome } = await manager.click({ target: 'button', force: true, snapshot: 'diff', interactive: true });
   const status: ActionStatus = outcome.status;

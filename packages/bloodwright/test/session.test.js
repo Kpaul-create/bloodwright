@@ -209,6 +209,64 @@ test('blocks media before navigation without blocking scripts, and allows opt-ou
   assert.equal(requested.includes('/preview'), true);
 });
 
+for (const driver of ['direct', 'playwright']) {
+  test(`${driver} driver keeps the viewport and color scheme in every tab and after a relaunch`, live, async (t) => {
+    const url = await serve(t, (_, response) => response.writeHead(200, { 'Content-Type': 'text/html' })
+      .end(`<!doctype html><meta name="viewport" content="width=device-width"><body><a href="/" target="_blank">Popup</a><script>
+        const emulated = () => [innerWidth, innerHeight, matchMedia("(prefers-color-scheme: dark)").matches].join();
+        document.title = emulated();
+      </script>`));
+    const manager = new SessionManager({ driver });
+    t.after(() => manager.closeAll());
+    const emulated = async () => (await manager.eval({ expression: 'emulated()' })).value;
+    await manager.open({ url, engine: 'chromium', executablePath });
+
+    for (const [width, height, colorScheme] of [[390, 844, 'dark'], [1280, 720, 'light']]) {
+      const expected = [width, height, colorScheme === 'dark'].join();
+      await manager.newTab({ url });
+      assert.equal((await manager.resize({ width, height })).tabIndex, 1);
+      await manager.emulateMedia({ colorScheme });
+      assert.equal(await emulated(), expected);
+      const png = Buffer.from((await manager.screenshot()).base64, 'base64');
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height]);
+
+      assert.equal((await manager.open({ url: url.replace('127.0.0.1', 'localhost') })).title, expected);
+      await manager.closeTab();
+      assert.equal(await emulated(), expected);
+      assert.equal((await manager.newTab({ url })).title, expected);
+
+      await manager.click({ target: 'a' });
+      while ((await manager.tabs()).tabs.length < 3) await delay(20);
+      await manager.switchTab({ index: 2 });
+      await manager.wait({ target: 'a' });
+      assert.equal(await emulated(), expected);
+
+      const engine = colorScheme === 'dark' ? 'auto' : 'chromium';
+      assert.equal((await manager.open({ url, engine, executablePath })).title, expected);
+      assert.equal((await manager.tabs()).tabs.length, 1);
+    }
+  });
+}
+
+test('rejects an invalid viewport or color scheme and keeps the last one', live, async (t) => {
+  const manager = new SessionManager();
+  t.after(() => manager.closeAll());
+  await manager.open({ url: 'about:blank', engine: 'chromium', executablePath });
+  await manager.resize({ width: 390, height: 844 });
+  for (const size of [{ width: 0, height: 844 }, { width: 390.5, height: 844 }, { width: 390 }]) {
+    await assert.rejects(manager.resize(size), /must be an integer/);
+  }
+  for (const colorScheme of ['light', 'dark']) {
+    await manager.emulateMedia({ colorScheme });
+    await assert.rejects(manager.emulateMedia({ colorScheme: 'sepia' }), /colorScheme must be light or dark/);
+    await assert.rejects(manager.emulateMedia(), /colorScheme must be light or dark/);
+    await manager.newTab();
+    assert.equal((await manager.eval({
+      expression: 'innerWidth + "," + matchMedia("(prefers-color-scheme: ' + colorScheme + ')").matches',
+    })).value, '390,true');
+  }
+});
+
 test('limits tabs by activation recency and supports a single active tab', live, async (t) => {
   const manager = new SessionManager({ maxTabs: 1 });
   t.after(() => manager.closeAll());

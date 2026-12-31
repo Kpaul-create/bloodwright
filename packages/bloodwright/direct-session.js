@@ -431,6 +431,14 @@ export class DirectPage extends EventEmitter {
   goBack({ timeout, onDispatch } = {}) { return this.#history(-1, timeout, onDispatch); }
   goForward({ timeout, onDispatch } = {}) { return this.#history(1, timeout, onDispatch); }
 
+  setViewportSize({ width, height }) {
+    return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  }
+
+  emulateMedia({ colorScheme }) {
+    return this.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: colorScheme }] });
+  }
+
   async screenshot({ path, fullPage }) {
     const params = { format: 'png' };
     if (fullPage) {

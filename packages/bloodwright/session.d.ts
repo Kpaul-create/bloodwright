@@ -174,6 +174,8 @@ export class SessionManager {
   text(options?: TimedOptions & { target?: string }): Promise<{ text: string }>;
   eval(options: SessionOptions & { expression: string }): Promise<{ value: unknown }>;
   screenshot(options?: TimedOptions & { path?: string; fullPage?: boolean }): Promise<{ path: string } | { base64: string }>;
+  resize(options: SessionOptions & { width: number; height: number }): Promise<SessionPage>;
+  emulateMedia(options: SessionOptions & { colorScheme: 'light' | 'dark' }): Promise<SessionPage>;
   back: Navigation;
   forward: Navigation;
   reload: Navigation;

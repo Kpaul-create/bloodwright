@@ -22,6 +22,7 @@ const help = `Usage: bloodwright [global options] <command>
   click <target> [--force] fill <target> <value>   type <target> <text>
   press [target] <key>     hover <target>          select <target> <value>
   text [target]            eval <expression>       screenshot [path] [--full-page]
+  resize <width> <height>  color-scheme light|dark
   back | forward | reload
   tabs | tab new [url] | tab switch <index> | tab close [index]
   wait <ms-or-selector>
@@ -57,6 +58,8 @@ const commands = {
   text: [0, 1],
   eval: [1, 1],
   screenshot: [0, 1],
+  resize: [2, 2],
+  'color-scheme': [1, 1, 'emulateMedia'],
   back: [0, 0],
   forward: [0, 0],
   reload: [0, 0],
@@ -168,6 +171,8 @@ function parameters(method, [first, second], options) {
     case 'wait': return { target: first };
     case 'eval': return { expression: first };
     case 'screenshot': return { path: first === undefined ? undefined : resolve(first), fullPage: options['full-page'] };
+    case 'resize': return { width: Number(first), height: Number(second) };
+    case 'emulateMedia': return { colorScheme: first };
     case 'console':
     case 'network': return { clear: options.clear };
     case 'cookies': return { all: options.all, clear: options.clear };
