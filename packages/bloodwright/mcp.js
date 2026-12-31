@@ -36,7 +36,7 @@ function tool(name, method, description, properties = {}, required = []) {
         type: 'object',
         properties: {
           ...properties, ...(actions.includes(method) && fusedOptions),
-          session: { ...string, maxLength: 256, description: 'Named browser session.' },
+          session: { ...string, maxLength: 256 },
         },
         ...(required.length ? { required } : {}),
         additionalProperties: false,
